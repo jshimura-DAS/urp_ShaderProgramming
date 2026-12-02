@@ -115,4 +115,4 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: c6d563c7a59e93c41a0970a78bde2976, type: 3}
   m_Name: EmptyRendererFeature
   m_EditorClassIdentifier: Assembly-CSharp::EmptyRendererFeature
-  m_Active: 1
+  m_Active: 0
