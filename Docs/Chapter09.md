@@ -662,8 +662,7 @@ Saturate の出力を、Master Stack の **Base Color(3)** へつなぎます。
 
 Ctrl + S で保存し、Main Preview で球の明暗を確認します。ライトを真上から当てると上が白く、横では灰色、裏側では黒くなるのが正しい状態です。
 
-<img width="1926" height="1236" alt="image" src="https://github.com/user-attachments/assets/a7f86928-1cc3-425e-bf1a-3648a995c420" />
-
+![](https://github.com/user-attachments/assets/a7f86928-1cc3-425e-bf1a-3648a995c420)
 
 ### 7.6 生成コードを読む（View Generated Shader）
 
