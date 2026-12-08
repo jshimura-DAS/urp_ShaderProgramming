@@ -975,18 +975,18 @@ public class WipePass : ScriptableRenderPass
 
 ```mermaid
 flowchart LR
-    I["Inspector\nPC_Renderer.asset\nWipeRendererFeature 設定"] --> WF["WipeRendererFeature\n(ScriptableRendererFeature)"]
-    I --> WC["WipeController\nGameObject 上のコンポーネント"]
-    WC -->|毎フレーム更新| PR["WipeRendererFeature.Progress\nstatic"]
+    I[Inspector] --> WF[WipeRendererFeature]
+    I --> WC[WipeController]
+    WC --> PR[Progress]
 
-    WF -->|Create()| WM["Material\n(WipeFullscreen09.shader)"]
-    WF -->|Create()| WP["WipePass\n(ScriptableRenderPass)"]
-    WF -->|AddRenderPasses()| ST["WP.Setup(material, settings)"]
+    WF --> WM[Material]
+    WF --> WP[WipePass]
+    WF --> ST[Setup]
 
-    ST --> RG["WP.RecordRenderGraph()"]
+    ST --> RG[RecordRenderGraph]
     PR --> RG
-    RG --> P1["Wipe09\nsource -> _WipeTemp"]
-    P1 --> P2["Wipe09 Copy\n_WipeTemp -> source"]
+    RG --> P1[Wipe09]
+    P1 --> P2[Wipe09Copy]
 ```
 
 この図では、Inspector（Renderer Feature の設定）と Scene 上の `WipeController`（進行度の更新）が、最終的に `WipePass.RecordRenderGraph` へ合流して描画に使われる関係を示しています。
@@ -999,10 +999,10 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    F["WipeRendererFeature\n(AddRenderPasses)"] --> P["WipePass.Setup\nMaterial/Settings を渡す"]
-    P --> R["RecordRenderGraph\nsource・temp・pass を宣言"]
-    R --> X["Pass1: Wipe09\nsource -> temp（Shader 実行）"]
-    X --> Y["Pass2: Wipe09 Copy\ntemp -> source（戻し）"]
+    F[WipeRendererFeature] --> P[WipePassSetup]
+    P --> R[RecordRenderGraph]
+    R --> X[Pass1_Wipe09]
+    X --> Y[Pass2_Wipe09Copy]
 ```
 
 **なぜこの設計か**
