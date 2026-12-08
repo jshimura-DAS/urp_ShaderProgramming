@@ -121,6 +121,37 @@ public class OutlinePass : ScriptableRenderPass
 }
 ```
 
+**フルスクリーンシェーダーと通常の頂点/Fragment シェーダーの違い**
+
+| 観点 | 通常のオブジェクト用シェーダー | フルスクリーンシェーダー（本節） |
+| :--- | :--- | :--- |
+| 描画対象 | メッシュ（モデル） | 画面全体（1 枚の画像） |
+| 入力の中心 | 頂点属性（位置・法線・UV） | 画面 UV と直前のカラー（`_BlitTexture`） |
+| 頂点処理 | モデルごとに頂点変換が必要 | `Blit.hlsl` 側の共通処理を利用し、画面全体を走査 |
+| 深度設定 | `ZTest`/`ZWrite` が見え方に影響 | `ZTest Always` + `ZWrite Off` で前面合成として扱う |
+| 主な用途 | 物体の材質表現 | ポストエフェクト、画面演出（ワイプ等） |
+
+このシェーダーは「物体を描く」のではなく、「すでに描かれた画面に対して後処理する」用途です。そのため `Cull Off / ZWrite Off / ZTest Always` という設定になります。
+
+**WipeRendererFeature.cs と WipeFullscreen09.shader の関係**
+
+- `WipeRendererFeature.cs` は **いつ実行するか** を決める側です（`RenderPassEvent.AfterRenderingPostProcessing` など）。
+- `WipeFullscreen09.shader` は **何を描くか** を決める側です（Progress からワイプ形状を計算）。
+- Feature/Pass がフレームごとにマテリアル値（`_Progress` など）を設定し、そのマテリアルを使って本シェーダーが実行されます。
+
+役割分担としては、次の対応になります。
+
+1. C#（Feature/Pass）: 入力テクスチャの指定、出力先の指定、実行タイミングの指定
+2. Shader（WipeFullscreen09）: 1 ピクセルごとの色計算（どこを覆うか、縁をどう描くか）
+
+**入力バッファとレンダーターゲットはどこで設定するか**
+
+- 入力バッファ（読む側）は、`WipePass.RecordRenderGraph` の `source = resourceData.activeColorTexture` と `AddCopyPass(renderGraph, source, temp, "Wipe09", _material)` で指定されます。
+- 中間ターゲットは、同じく `RecordRenderGraph` 内の `TextureDesc` / `CreateTexture`（`_WipeTemp`）で宣言されます。
+- 出力先（書く側）は、`AddCopyPass(renderGraph, temp, source, "Wipe09 Copy")` により、最終的に `activeColorTexture`（その時点のカメラカラー）へ戻します。
+
+DirectX の知識に寄せて言うと、ここで開発者が直接バリアやヒープを操作するのではなく、「どのテクスチャを読む/書くか」を宣言し、実際の遷移管理は Render Graph 側に任せる形です。
+
 **コードの要点**
 
 - `desc.name` で、Render Graph Viewer に表示される名前を決めます。
@@ -171,6 +202,43 @@ public static class RenderGraphBlitUtil
 }
 ```
 
+**処理の流れ（クラスとメソッドの位置づけ）**
+
+- `OutlinePass` は **クラス**、`new OutlinePass()` で作られたものが **オブジェクト（インスタンス）** です。
+- `OutlinePass()` はコンストラクタです。ここで `ConfigureInput(ScriptableRenderPassInput.Depth)` を呼ぶと、「このパスは深度を読む」と URP に登録されます。
+- `Setup(...)` は `OutlineRendererFeature.AddRenderPasses(...)` から呼ばれます。ここでマテリアルや設定値を、そのフレームで使うために渡します。
+- `RecordRenderGraph(...)` は、URP が毎フレーム・カメラごとに呼びます。ここでは「実行」ではなく「宣言」を行います。
+- `builder.SetRenderFunc(...)` に渡したラムダは、Render Graph の Execute 段階で呼ばれます。ここで初めて `Blitter.BlitTexture(...)` が GPU 命令として発行されます。
+
+**`ConfigureInput(ScriptableRenderPassInput.Depth)` はいつ効くか**
+
+`ConfigureInput` 自体は `OutlinePass` 生成時（コンストラクタ）に呼ばれます。URP はその情報を使って、該当カメラのフレームで深度テクスチャが必要かを判断し、必要なら深度を用意します。つまり、深度そのものを作る処理はコンストラクタ内で即実行されるのではなく、フレーム処理の組み立て時に反映されます。
+
+**`RecordRenderGraph` に何を書くか**
+
+`RecordRenderGraph` には、次の 3 種類だけを書くと整理しやすくなります。
+
+1. `frameData` から入力リソースを取得する（`UniversalResourceData` など）
+2. 必要な一時リソースを宣言する（`TextureDesc` → `CreateTexture`）
+3. パスの読み書き宣言と実行関数を登録する（`UseTexture` / `SetRenderAttachment` / `SetRenderFunc`）
+
+**`TextureHandle` と `TextureDesc` の関係**
+
+- `TextureDesc` は「どんなテクスチャが必要か」という **設計図** です（サイズ、フォーマット、深度の有無など）。
+- `TextureHandle` は Render Graph 内でそのテクスチャを指す **参照名（ハンドル）** です。
+- `CreateTexture(desc)` で「設計図」から「参照名」が作られ、以後のパスはその `TextureHandle` を使って読み書き対象を宣言します。
+
+**なぜこの組み合わせの設計になっているか（設計意図）**
+
+- 1 つの型に「仕様」と「実体参照」を混ぜると、役割が曖昧になります。`TextureDesc`（仕様）と `TextureHandle`（参照）を分けることで、Record 段階での宣言が明確になります。
+- Render Graph は Record の後で Compile/Allocate を行うため、先に必要条件（`TextureDesc`）だけを集める設計が有利です。これにより、寿命計算やメモリ再利用を自動化できます。
+- `TextureHandle` は「実メモリそのもの」ではなく「このフレーム内での論理的な受け渡し先」です。これにより、実際の割り当て場所や再利用は Render Graph 側で最適化できます。
+- DirectX で言うと、開発者は「どんなリソースが必要か」「どこで読む/書くか」を宣言し、低レベルな遷移管理（バリアや配置最適化）はシステムに委ねる、という責務分離になっています。
+
+**`SetRenderFunc` はどこから起動されるか**
+
+開発者が直接呼ぶのではなく、Render Graph の Execute 段階で内部的に呼ばれます。Render Graph は依存関係を解決した順に各パスの `SetRenderFunc` を実行し、`RasterGraphContext` の `cmd`（`CommandBuffer`）へ描画命令を積みます。
+
 ### 2.5 OutlineRendererFeature の変更点
 
 `OutlineRendererFeature.cs` は、次の 2 点だけ変更します。
@@ -186,6 +254,8 @@ protected override void Dispose(bool disposing)
 ```
 
 `AddRenderPasses` の処理（Game カメラのみ、`EnqueuePass`）は、そのまま動作します。
+
+> 補足：`Setup` は通常、この `AddRenderPasses` 内で `pass.Setup(...)` として呼びます。`EnqueuePass` の前に設定を渡すことで、そのフレームで使う値が `RecordRenderGraph` に届きます。
 
 ### 2.6 Renderer Data への登録と確認
 
@@ -228,6 +298,8 @@ flowchart TD
 - **Renderer Data**：どのパスを、どの順番で実行するかを決めます。Feature はここに登録します。
 - **Render Graph**：Renderer が組み立てたパスを、依存関係をもとに整理して実行します。
 
+この図は「上から順に毎回手で呼ぶ」という意味ではなく、**役割の階層図**です。実際には URP がフレームごとに全体を進行し、開発者は `Renderer Feature` / `ScriptableRenderPass` の実装を差し込む形になります。
+
 ### 3.2 1 フレームの流れ
 
 ```mermaid
@@ -242,6 +314,8 @@ flowchart LR
 ```
 
 Chapter 08 で示した流れに、本章の 2 つの独自パスを加えた構成です。輪郭線は Post Processing の前、ワイプは Post Processing の後に入ります。
+
+この流れは **1 フレームごと** に繰り返されます。Play 中は毎フレーム、URP がこの順序に沿って必要なパスを自動実行します。
 
 ### 3.3 Record・Compile・Execute
 
@@ -263,6 +337,8 @@ flowchart LR
 
 Execute 方式では、この 3 段階が 1 つにまとまっていました。Render Graph はこれを分けたことで、リソースの再利用と不要パスの削除を自動で行えるようになっています。
 
+初学者向けに言い換えると、`RecordRenderGraph` までは「実行予約の登録」で、GPU が実際に動くのは `Execute` 段階だけです。3.1 の図で最後だけ「実行」に見えるのはこのためです。
+
 ### 3.4 Render Graph の 3 要素
 
 | 要素 | 内容 | 本章での例 |
@@ -272,6 +348,8 @@ Execute 方式では、この 3 段階が 1 つにまとまっていました。
 | **依存（Dependency）** | どのパスがどのリソースを読み、書くか | 読み書きの宣言（`UseTexture`、`SetRenderAttachment`） |
 
 依存関係が宣言されると、Render Graph は「このパスの結果は次のパスで使われる」ことを理解します。逆に、宣言が不足していると、正しい順序で実行されず、描画結果が壊れます。
+
+つまり 3.4 までで行っているのは主に「設定（宣言）」であり、実際の描画命令は各パスの `SetRenderFunc` が Execute 段階で呼ばれるときに発行されます。
 
 ### 3.5 UniversalResourceData と ContextContainer
 
@@ -290,6 +368,13 @@ UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
 
 `activeColorTexture` は現在のカメラの描画先で、Post Processing の段階によって指す先が変わることがあります。値を取得する位置を、パスの順番と合わせて確認してください。
 
+**これらはどこで設定されるか（Unity エディタとの関係）**
+
+- `ContextContainer` の中身は、URP がそのフレームのカメラ情報から組み立てます。手動で new するものではありません。
+- `UniversalResourceData.cameraDepthTexture` が使えるかどうかは、Pipeline Asset / Renderer の深度設定に依存します（Depth Texture が無効なら期待した入力が得られません）。
+- `activeColorTexture` がどの実体を指すかは、Render Pass Event（例：Before/After Post Processing）と、その時点までに実行済みのパスで決まります。
+- つまり、**エディタ上の設定（Pipeline Asset, Renderer Data, Renderer Feature の Event）** が、`frameData.Get<...>()` で取得できる内容とタイミングに直接影響します。
+
 ### 3.6 Execute 方式と Render Graph 方式の比較
 
 | 項目 | Execute（Compatibility Mode） | Render Graph |
@@ -300,6 +385,12 @@ UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
 | 不要パス | 残る | 結果が使われなければ削除される |
 | 方式の状態 | 廃止予定 | 現在の標準 |
 
+**初学者向けの読み方**
+
+- 右列（Render Graph）は「設定して登録する書き方」です。実行順は URP + Render Graph が決めます。
+- 左列（Execute）は「その場で命令を積む書き方」です。順番管理の責任が開発者側に寄ります。
+- Chapter 09 では、**結果が同じでも書き方と責務分担が違う**ことを理解するのが目的です。
+
 ---
 
 ## 4. Render Graph の見方
@@ -307,6 +398,10 @@ UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
 ### 4.1 Render Graph Viewer
 
 `Window > Analysis > Render Graph Viewer` で開きます。Frame Debugger を開いた状態で Game ビューを再生すると、そのフレームの Render Graph が表示されます。
+
+Viewer は「そのフレームで Render Graph がどう組み立てられたか」を見る画面です。コードの行順ではなく、依存関係を解決した実行順で表示されます。
+
+> 補足：表示内容はフレームごとに変わります。カメラ切り替えや描画対象の有無で、表示されるパス数が変わるのは正常です。
 
 **確認する項目**
 
@@ -316,6 +411,13 @@ UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
 | 読み取り・書き込み | 各パスが、どのリソースを読み、どのリソースに書いたか |
 | リソースの寿命 | 一時テクスチャがいつ作られ、いつ使われなくなるか |
 | 削除されたパス | 結果が使われず、実行されなかったパス |
+
+最初は次の順で見ると混乱しにくくなります。
+
+1. パス一覧で `Outline08` / `Outline08 Copy` の順序を確認する
+2. `Outline08` を選び、入力（Read）に `Camera Color` と `Depth` があるか確認する
+3. 出力（Write）に `_OutlineTemp` があるか確認する
+4. `Outline08 Copy` 側で `_OutlineTemp` を読んで `Camera Color` に戻しているか確認する
 
 ### 4.2 Render Graph の見え方（概念図）
 
@@ -330,9 +432,20 @@ UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
 3. `_OutlineTemp` の寿命は、書き込みから読み取りまでの間だけです。その後は、同じメモリを別のリソースに再利用できます。
 4. `Camera Color` は全体にわたって使われるため、寿命が最も長くなります。
 
+ここでの「R/W」は、DirectX のリソース状態を手動遷移する操作を書くという意味ではなく、**Render Graph に依存関係を宣言した結果の表示**です。バリアやヒープ管理は内部で処理され、通常は手動記述しません。
+
 ### 4.3 Frame Debugger での確認
 
 Frame Debugger でも Render Graph のパスを確認できます。Render Graph 版では、パスの名前は `AddRasterRenderPass` に指定した文字列で表示されます。Execute 方式のときに見えていた `ScriptableRenderer.Execute` の項目は、Render Graph を使うと表示が変わります。
+
+**Frame Debugger の見方（最小手順）**
+
+1. Play 中に Frame Debugger を有効化する
+2. イベント一覧で `Outline08` / `Outline08 Copy` を探す（`passName` がそのまま手掛かりになる）
+3. `Outline08` 選択時に、描画結果が `_OutlineTemp` 相当の中間結果になっているか確認する
+4. `Outline08 Copy` 選択時に、最終的に `Camera Color` に反映されることを確認する
+
+Render Graph Viewer は「依存関係と寿命の確認」に強く、Frame Debugger は「実行された描画イベントの逐次確認」に強い、という使い分けが有効です。
 
 ---
 
@@ -348,6 +461,12 @@ Frame Debugger でも Render Graph のパスを確認できます。Render Graph
 
 本章では Raster パスを使います。フルスクリーン処理では、ほとんどの場合これで足ります。
 
+**なぜまず Raster から始めるのか**
+
+- フルスクリーン効果は「1 枚の入力テクスチャを読んで 1 枚の出力へ書く」形が多く、Raster が最も素直に対応できます。
+- `Unsafe` は自由度が高い反面、Render Graph に依存関係が伝わりにくく、初学者が順序不整合を起こしやすくなります。
+- まず Raster で依存宣言の書き方に慣れると、後で Compute/Unsafe を使うときも「何を読む/書くか」を整理しやすくなります。
+
 ### 5.2 基本の手順
 
 Render Graph を使うパスは、次の 5 段階で書きます。
@@ -359,6 +478,8 @@ flowchart TD
     C --> D["4. 読み書きを宣言<br/>UseTexture / SetRenderAttachment"]
     D --> E["5. 描画処理を定義<br/>SetRenderFunc"]
 ```
+
+この順番を守る理由は、Render Graph が「依存関係を先に理解してから実行計画を立てる」仕組みだからです。先に `SetRenderFunc` の中身だけ書いても、`UseTexture` / `SetRenderAttachment` の宣言が不足していると、正しい実行順やリソース寿命を計算できません。
 
 ### 5.3 テンプレート
 
@@ -393,6 +514,8 @@ public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer
 }
 ```
 
+テンプレートをそのまま使う意図は、毎回の実装で「取得→宣言→登録→実行」の骨格を固定し、宣言漏れを防ぐためです。初学者の段階では、最初にこの型を崩さないほうが不具合を減らせます。
+
 ### 5.4 よくある誤り
 
 | 誤り | 症状 | 対処 |
@@ -403,6 +526,14 @@ public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer
 | 一時テクスチャを `Release` しようとする | コンパイルエラーまたは未定義の動作 | Render Graph が管理するため、解放処理を書かない |
 | 深度を使うのに Depth Texture を有効にしていない | `_CameraDepthTexture` が黒または無効 | Pipeline Asset の Depth Texture を有効にする |
 
+**なぜこの誤りが起きるか**
+
+- `UseTexture` 宣言漏れ：Render Graph 側は「その入力を使う事実」を知らないため、依存順を正しく組めません。
+- 同時 Read/Write：同一リソースの前後関係が同一パス内で曖昧になり、ハードウェア依存の不定結果になりやすいです。
+- `this` フィールド参照：Record 時点の値と Execute 時点の値が一致する保証がなく、フレーム遅延で食い違います。
+- 手動 `Release`：Render Graph は寿命を内部計算して再利用するため、外部からの解放はモデルと衝突します。
+- Depth 無効：深度入力が存在しないため、輪郭計算の基準が得られず、判定が崩れます。
+
 ### 5.5 MRT（複数の出力先）
 
 同じパスで複数のテクスチャに書くこともできます。G-Buffer（Chapter 11）では、この方法で法線・アルベドなどを同時に書きます。
@@ -412,6 +543,18 @@ builder.SetRenderAttachment(gBuffer0, 0);
 builder.SetRenderAttachment(gBuffer1, 1);
 builder.SetRenderAttachment(gBuffer2, 2);
 ```
+
+**なぜ出力番号とアタッチ順が重要か**
+
+- `SetRenderAttachment(tex, index)` の `index` は、シェーダー側の出力先（`SV_Target0`, `SV_Target1`, ...）と 1 対 1 で対応します。
+- たとえば「法線は `SV_Target1` に出す」設計なのに、C# 側で法線テクスチャを `index=2` に割り当てると、後段の読み取りが想定とずれて破綻します。
+- Render Graph は依存関係と寿命を管理しますが、「どの意味のデータをどの番号へ書くか」までは自動で判断しません。ここは実装者が一致させる必要があります。
+
+初学者向けには、次のように固定ルールを決めると安全です。
+
+1. `Target0=Albedo`、`Target1=Normal`、`Target2=Material` のように役割を先に定義する
+2. シェーダー出力 (`SV_TargetN`) と `SetRenderAttachment(..., N)` を同じ番号でそろえる
+3. 後段パスの入力参照も同じ対応表で確認する
 
 ---
 
@@ -689,6 +832,8 @@ Shader "ShaderProgramming/Chapter9/WipeFullscreen09"
 - `smoothstep(R - _Softness, R + _Softness, d)` は、境界で 0 から 1 へ滑らかに変化する値を作ります。境界がぎざぎざにならないようにするためです。
 - `active` は、Progress が 0 または 1 のとき縁を消すための係数です。完全に開いた状態や覆われた状態で、縁の線が残らないようにしています。
 - `Blit.hlsl` の `_BlitTexture` は、Outline と同じく直前までのカラーです。
+
+> 以降の 9.3〜9.6 も同じ前提で読みます。C# 側は「パイプラインへの登録と入出力の宣言」、シェーダー側は「画素計算」を担当します。
 
 ### 9.3 Renderer Feature と Render Pass（WipeRendererFeature.cs）
 
