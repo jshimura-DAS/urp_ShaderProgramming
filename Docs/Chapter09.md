@@ -121,37 +121,6 @@ public class OutlinePass : ScriptableRenderPass
 }
 ```
 
-**フルスクリーンシェーダーと通常の頂点/Fragment シェーダーの違い**
-
-| 観点 | 通常のオブジェクト用シェーダー | フルスクリーンシェーダー（本節） |
-| :--- | :--- | :--- |
-| 描画対象 | メッシュ（モデル） | 画面全体（1 枚の画像） |
-| 入力の中心 | 頂点属性（位置・法線・UV） | 画面 UV と直前のカラー（`_BlitTexture`） |
-| 頂点処理 | モデルごとに頂点変換が必要 | `Blit.hlsl` 側の共通処理を利用し、画面全体を走査 |
-| 深度設定 | `ZTest`/`ZWrite` が見え方に影響 | `ZTest Always` + `ZWrite Off` で前面合成として扱う |
-| 主な用途 | 物体の材質表現 | ポストエフェクト、画面演出（ワイプ等） |
-
-このシェーダーは「物体を描く」のではなく、「すでに描かれた画面に対して後処理する」用途です。そのため `Cull Off / ZWrite Off / ZTest Always` という設定になります。
-
-**WipeRendererFeature.cs と WipeFullscreen09.shader の関係**
-
-- `WipeRendererFeature.cs` は **いつ実行するか** を決める側です（`RenderPassEvent.AfterRenderingPostProcessing` など）。
-- `WipeFullscreen09.shader` は **何を描くか** を決める側です（Progress からワイプ形状を計算）。
-- Feature/Pass がフレームごとにマテリアル値（`_Progress` など）を設定し、そのマテリアルを使って本シェーダーが実行されます。
-
-役割分担としては、次の対応になります。
-
-1. C#（Feature/Pass）: 入力テクスチャの指定、出力先の指定、実行タイミングの指定
-2. Shader（WipeFullscreen09）: 1 ピクセルごとの色計算（どこを覆うか、縁をどう描くか）
-
-**入力バッファとレンダーターゲットはどこで設定するか**
-
-- 入力バッファ（読む側）は、`WipePass.RecordRenderGraph` の `source = resourceData.activeColorTexture` と `AddCopyPass(renderGraph, source, temp, "Wipe09", _material)` で指定されます。
-- 中間ターゲットは、同じく `RecordRenderGraph` 内の `TextureDesc` / `CreateTexture`（`_WipeTemp`）で宣言されます。
-- 出力先（書く側）は、`AddCopyPass(renderGraph, temp, source, "Wipe09 Copy")` により、最終的に `activeColorTexture`（その時点のカメラカラー）へ戻します。
-
-DirectX の知識に寄せて言うと、ここで開発者が直接バリアやヒープを操作するのではなく、「どのテクスチャを読む/書くか」を宣言し、実際の遷移管理は Render Graph 側に任せる形です。
-
 **コードの要点**
 
 - `desc.name` で、Render Graph Viewer に表示される名前を決めます。
@@ -210,6 +179,18 @@ public static class RenderGraphBlitUtil
 - `RecordRenderGraph(...)` は、URP が毎フレーム・カメラごとに呼びます。ここでは「実行」ではなく「宣言」を行います。
 - `builder.SetRenderFunc(...)` に渡したラムダは、Render Graph の Execute 段階で呼ばれます。ここで初めて `Blitter.BlitTexture(...)` が GPU 命令として発行されます。
 
+```mermaid
+flowchart LR
+    I["Inspector\nPC_Renderer.asset\n(OutlineRendererFeature 設定)"] --> F["OutlineRendererFeature\nScriptableRendererFeature"]
+    F -->|Create()| M["Material\n(OutlineFullscreen08.shader から生成)"]
+    F -->|Create()| P["OutlinePass\nScriptableRenderPass"]
+    F -->|AddRenderPasses()| S["P.Setup(material, settings)"]
+    S --> R["RecordRenderGraph()\nsource/depth/temp を宣言"]
+    R --> X["SetRenderFunc()\nBlit 実行"]
+```
+
+この図では、Inspector の設定値が `OutlineRendererFeature.Settings` に入り、`Setup` を経由して `OutlinePass` へ渡る参照関係を示しています。
+
 **`ConfigureInput(ScriptableRenderPassInput.Depth)` はいつ効くか**
 
 `ConfigureInput` 自体は `OutlinePass` 生成時（コンストラクタ）に呼ばれます。URP はその情報を使って、該当カメラのフレームで深度テクスチャが必要かを判断し、必要なら深度を用意します。つまり、深度そのものを作る処理はコンストラクタ内で即実行されるのではなく、フレーム処理の組み立て時に反映されます。
@@ -221,6 +202,12 @@ public static class RenderGraphBlitUtil
 1. `frameData` から入力リソースを取得する（`UniversalResourceData` など）
 2. 必要な一時リソースを宣言する（`TextureDesc` → `CreateTexture`）
 3. パスの読み書き宣言と実行関数を登録する（`UseTexture` / `SetRenderAttachment` / `SetRenderFunc`）
+
+```mermaid
+flowchart LR
+    A["1. frameData から取得"] --> B["2. TextureDesc で宣言\nCreateTexture で Handle 化"]
+    B --> C["3. 読み書き宣言と\nSetRenderFunc 登録"]
+```
 
 **`TextureHandle` と `TextureDesc` の関係**
 
@@ -234,6 +221,14 @@ public static class RenderGraphBlitUtil
 - Render Graph は Record の後で Compile/Allocate を行うため、先に必要条件（`TextureDesc`）だけを集める設計が有利です。これにより、寿命計算やメモリ再利用を自動化できます。
 - `TextureHandle` は「実メモリそのもの」ではなく「このフレーム内での論理的な受け渡し先」です。これにより、実際の割り当て場所や再利用は Render Graph 側で最適化できます。
 - DirectX で言うと、開発者は「どんなリソースが必要か」「どこで読む/書くか」を宣言し、低レベルな遷移管理（バリアや配置最適化）はシステムに委ねる、という責務分離になっています。
+
+```mermaid
+flowchart LR
+    D["TextureDesc\n必要仕様（サイズ・形式）"] --> C["CreateTexture(desc)"]
+    C --> H["TextureHandle\n論理参照"]
+    H --> U["UseTexture / SetRenderAttachment\n依存関係を宣言"]
+    U --> E["Execute 時に実メモリ割り当て\n（Render Graph が管理）"]
+```
 
 **`SetRenderFunc` はどこから起動されるか**
 
@@ -251,6 +246,16 @@ protected override void Dispose(bool disposing)
 {
     CoreUtils.Destroy(_material);
 }
+```
+
+**2 つの Blit パスの接続図**
+
+```mermaid
+flowchart LR
+    S["source\n(activeColorTexture)"] --> P1["Pass1: Outline08\n輪郭を合成"]
+    P1 --> T["_OutlineTemp"]
+    T --> P2["Pass2: Outline08 Copy\n結果を戻す"]
+    P2 --> S
 ```
 
 `AddRenderPasses` の処理（Game カメラのみ、`EnqueuePass`）は、そのまま動作します。
@@ -827,6 +832,37 @@ Shader "ShaderProgramming/Chapter9/WipeFullscreen09"
 }
 ```
 
+**フルスクリーンシェーダーと通常の頂点/Fragment シェーダーの違い**
+
+| 観点 | 通常のオブジェクト用シェーダー | フルスクリーンシェーダー（本節） |
+| :--- | :--- | :--- |
+| 描画対象 | メッシュ（モデル） | 画面全体（1 枚の画像） |
+| 入力の中心 | 頂点属性（位置・法線・UV） | 画面 UV と直前のカラー（`_BlitTexture`） |
+| 頂点処理 | モデルごとに頂点変換が必要 | `Blit.hlsl` 側の共通処理を利用し、画面全体を走査 |
+| 深度設定 | `ZTest`/`ZWrite` が見え方に影響 | `ZTest Always` + `ZWrite Off` で前面合成として扱う |
+| 主な用途 | 物体の材質表現 | ポストエフェクト、画面演出（ワイプ等） |
+
+このシェーダーは「物体を描く」のではなく、「すでに描かれた画面に対して後処理する」用途です。そのため `Cull Off / ZWrite Off / ZTest Always` という設定になります。
+
+**WipeRendererFeature.cs と WipeFullscreen09.shader の関係**
+
+- `WipeRendererFeature.cs` は **いつ実行するか** を決める側です（`RenderPassEvent.AfterRenderingPostProcessing` など）。
+- `WipeFullscreen09.shader` は **何を描くか** を決める側です（Progress からワイプ形状を計算）。
+- Feature/Pass がフレームごとにマテリアル値（`_Progress` など）を設定し、そのマテリアルを使って本シェーダーが実行されます。
+
+役割分担としては、次の対応になります。
+
+1. C#（Feature/Pass）: 入力テクスチャの指定、出力先の指定、実行タイミングの指定
+2. Shader（WipeFullscreen09）: 1 ピクセルごとの色計算（どこを覆うか、縁をどう描くか）
+
+**入力バッファとレンダーターゲットはどこで設定するか**
+
+- 入力バッファ（読む側）は、`WipePass.RecordRenderGraph` の `source = resourceData.activeColorTexture` と `AddCopyPass(renderGraph, source, temp, "Wipe09", _material)` で指定されます。
+- 中間ターゲットは、同じく `RecordRenderGraph` 内の `TextureDesc` / `CreateTexture`（`_WipeTemp`）で宣言されます。
+- 出力先（書く側）は、`AddCopyPass(renderGraph, temp, source, "Wipe09 Copy")` により、最終的に `activeColorTexture`（その時点のカメラカラー）へ戻します。
+
+DirectX の知識に寄せて言うと、ここで開発者が直接バリアやヒープを操作するのではなく、「どのテクスチャを読む/書くか」を宣言し、実際の遷移管理は Render Graph 側に任せる形です。
+
 **コードの要点**
 
 - `smoothstep(R - _Softness, R + _Softness, d)` は、境界で 0 から 1 へ滑らかに変化する値を作ります。境界がぎざぎざにならないようにするためです。
@@ -937,11 +973,43 @@ public class WipePass : ScriptableRenderPass
 }
 ```
 
+```mermaid
+flowchart LR
+    I["Inspector\nPC_Renderer.asset\nWipeRendererFeature 設定"] --> WF["WipeRendererFeature\n(ScriptableRendererFeature)"]
+    I --> WC["WipeController\nGameObject 上のコンポーネント"]
+    WC -->|毎フレーム更新| PR["WipeRendererFeature.Progress\nstatic"]
+
+    WF -->|Create()| WM["Material\n(WipeFullscreen09.shader)"]
+    WF -->|Create()| WP["WipePass\n(ScriptableRenderPass)"]
+    WF -->|AddRenderPasses()| ST["WP.Setup(material, settings)"]
+
+    ST --> RG["WP.RecordRenderGraph()"]
+    PR --> RG
+    RG --> P1["Wipe09\nsource -> _WipeTemp"]
+    P1 --> P2["Wipe09 Copy\n_WipeTemp -> source"]
+```
+
+この図では、Inspector（Renderer Feature の設定）と Scene 上の `WipeController`（進行度の更新）が、最終的に `WipePass.RecordRenderGraph` へ合流して描画に使われる関係を示しています。
+
 **設計のポイント**
 
 - `Progress` を `static` にしているのは、教材として C# からの値の受け渡しを単純にするためです。複数のカメラや複数のワイプを同時に扱う場合は、`Settings` 側に持たせる設計に変えてください。
 - `RecordRenderGraph` の中で値をマテリアルに反映するため、同じフレームのワイプは、そのフレームの進行度で描かれます。
 - `AddCopyPass` の第 3 引数に `Material` を渡すと、ワイプの描画になります。第 3 引数を省略すると、単純なコピーになります。
+
+```mermaid
+flowchart LR
+    F["WipeRendererFeature\n(AddRenderPasses)"] --> P["WipePass.Setup\nMaterial/Settings を渡す"]
+    P --> R["RecordRenderGraph\nsource・temp・pass を宣言"]
+    R --> X["Pass1: Wipe09\nsource -> temp（Shader 実行）"]
+    X --> Y["Pass2: Wipe09 Copy\ntemp -> source（戻し）"]
+```
+
+**なぜこの設計か**
+
+- Feature と Pass を分けるのは、「いつ差し込むか（Feature）」と「何をするか（Pass）」を分離して、パイプライン上の責務を明確にするためです。
+- `source -> temp -> source` の 2 段階にするのは、同じテクスチャへの同時 Read/Write を避け、Render Graph の依存解決を安定させるためです。
+- `cameraType == Game` で絞るのは、SceneView など編集用カメラへの意図しない適用を防ぐためです。
 
 ### 9.4 進行度を制御する（WipeController.cs）
 
@@ -974,11 +1042,25 @@ public class WipeController : MonoBehaviour
 }
 ```
 
+```mermaid
+flowchart LR
+    K["Space キー入力"] --> T["covering を反転"]
+    T --> G["target を 0 / 1 に決定"]
+    G --> M["MoveTowards で\nProgress を更新"]
+    M --> W["次フレームの WipePass が\n_Progress として参照"]
+```
+
 **使い方**
 
 - 空の GameObject（例：`WipeManager`）を作成し、このスクリプトを追加する
 - Play を押し、Space を押すと覆われ、もう一度押すと戻る
 - 進行度は Feature が参照するため、Inspector の値は変わりません
+
+**なぜこの制御方法か**
+
+- `Mathf.MoveTowards` を使うのは、`deltaTime` 基準で一定速度にし、フレームレート差で体感速度が変わりにくくするためです。
+- トグル（`covering`）で 0/1 の目標を切り替えるのは、教材として状態遷移を最小構成で見せるためです。
+- Inspector の値を直接動かさず `Progress` を経由するのは、ランタイム更新と Render Pass 側の参照点を 1 か所に揃えるためです。
 
 > `Keyboard.current` は Input System パッケージを使います。本プロジェクトは Input System の設定ファイル（`InputSystem_Actions.inputactions`）を持つため、そのまま使えます。
 
@@ -1002,6 +1084,12 @@ public class WipeController : MonoBehaviour
 | Mode を Horizontal にする | 左から右へ覆われる |
 | 輪郭線と併用 | 輪郭線の上にワイプが重なる（順序の確認） |
 
+**なぜこの確認順か**
+
+- まず 0/1 の端状態を確認するのは、入力値と出力結果の対応を最短で検証できるためです。
+- 次に途中状態を見るのは、`smoothstep` と `edge` の効果（境界の滑らかさと縁）を切り分けるためです。
+- 最後に輪郭線との重なり順を確認するのは、Render Pass Event の設定が正しく反映されているかを判断するためです。
+
 ### 9.6 Shader Graph 版との比較（Full Screen Pass）
 
 同じ演出は、Full Screen Pass Renderer Feature と Fullscreen 用の Shader Graph でも作れます。
@@ -1014,6 +1102,12 @@ public class WipeController : MonoBehaviour
 | 学習の目的 | Render Graph の仕組みの理解 | 見た目の試行錯誤 |
 
 **本章の方針**：ワイプは、Render Graph のパス構造を理解するための題材として C# で実装しました。Shader Graph で同じ見た目を作る課題は、発展として扱ってください。
+
+**なぜこの学習順にしているか**
+
+- 先に C# 実装を行うのは、入力リソース・出力先・実行順というパイプラインの要点を明示的に学ぶためです。
+- その後に Shader Graph と比較するのは、「見た目を作る作業」と「パイプラインを構成する作業」の違いを整理するためです。
+- どちらか一方だけだと、仕組み理解か試行錯誤のどちらかに偏るため、本章では両方を対応づけています。
 
 ---
 
