@@ -26,7 +26,7 @@
 
 1. `Edit > Project Settings > Graphics` を開き、**Default Render Pipeline** に設定されている `UniversalRenderPipelineAsset` を確認する
 2. そのアセット右端の丸ボタン（オブジェクトピッカー）または Project 上で該当アセットを選択する
-3. Inspector の Rendering 項目で **HDR** にチェックが入っていることを確認する
+3. Inspector の Quality 項目で **HDR** にチェックが入っていることを確認する
 4. 同じ Pipeline Asset の **Renderer List** から使用中の `UniversalRendererData` を開き、**Post-processing** が有効であることを確認する
 
 > 補足：新規 Universal 3D テンプレートでは、`Assets/Settings/` フォルダーや `PC_RPAsset` / `PC_Renderer` という名前が存在しない場合があります。**名前ではなく、Graphics で現在割り当てられているアセット**を基準に選択してください。
@@ -225,7 +225,9 @@ Volume の値は、`RecordRenderGraph` の中で取得します。`Create` で�
 
 ### 6.2 Feature の骨組み
 
-`Assets/ShaderProgramming/Chapter10/PostProcessRendererFeature10.cs` を作成します。第 7 章以降で、各エフェクトのパスを追加していきます。
+第 7 章以降で、各エフェクトのパスを追加していきます。
+
+> このコードは `PostProcessPass10` を参照しています。`PostProcessPass10` は次の 6.3 で作成するため、**6.2 と 6.3 の両方のファイルを作成してから** Unity に戻ってください。6.2 だけの状態では `CS0246: The type or namespace name 'PostProcessPass10' could not be found` が出ますが、6.3 を作成すれば解消します。
 
 ```csharp
 using UnityEngine;
@@ -233,7 +235,7 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.Universal;
 
-public class PostProcessRendererFeature10 : ScriptableRendererFeature
+public class PostProcessRendererFeature10
 {
     [System.Serializable]
     public class Settings
@@ -270,6 +272,8 @@ public class PostProcessRendererFeature10 : ScriptableRendererFeature
 ```
 
 ### 6.3 Pass の骨組み
+
+`Assets/ShaderProgramming/Chapter10/PostProcessPass10.cs` を作成します。
 
 ```csharp
 using UnityEngine;
