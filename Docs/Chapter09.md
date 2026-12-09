@@ -1,14 +1,14 @@
-# Chapter 09：Render Graph への移行と Shader Graph・ワイプ演出
+# Chapter 09：Render Graph 構築と Shader Graph・ワイプ演出
 
-この章は、本プロジェクト（Render Graph 有効）で行います。Chapter 08 の輪郭線だけを Render Graph 版へ移行し、その後に Render Graph の構造と Shader Graph の基礎を扱います。最後に、Render Graph を使ったワイプ演出を実装します。
+この章は、本プロジェクト（Render Graph 有効）を新規構築する前提で進めます。まず Render Graph の構造とエディタ設定の関係を押さえ、続いてアウトラインとワイプを実装します。最後に Shader Graph と、Shader Graph でのフルスクリーン実装方法を扱います。
 
-> Chapter 08 のステルス（`Stealth08.shader`）とディザリング透過（`Dither08.shader`）は、マテリアルのシェーダーだけで動作します。`Renderer Feature` や `ScriptableRenderPass` を使わないため、移行は不要です。
+> 補足：ステルス（`Stealth08.shader`）とディザリング透過（`Dither08.shader`）は、マテリアルのシェーダーだけで動作するため、Render Graph の Pass 実装を追加しなくても利用できます。
 
 ---
 
 ## 1. 学習目標
 
-- Chapter 08 の輪郭線を、`Execute` 方式から `RecordRenderGraph` 方式へ移行できる
+- 新規 URP プロジェクトで、`RecordRenderGraph` 方式のパスを最初から組み立てられる
 - Render パイプラインの階層と Render Graph の位置づけを説明できる
 - Render Graph の Record・Compile・Execute の段階を説明できる
 - Render Graph Viewer と Frame Debugger で、パスとリソースの読み書きを読み取れる
@@ -16,37 +16,50 @@
 - Shader Graph でノードを接続し、簡単なライティングを作れる
 - Render Graph を使ったワイプ演出を実装し、進行度を C# から制御できる
 
+### この章の実装順（新規プロジェクト前提）
+
+1. Render Graph の基本（仕組み、Pass/Resource/Command、エディタ設定との関係）
+2. 実践例 1：アウトライン + フルスクリーンシェーダーの組み込み
+3. 実践例 2：ワイプ演出の実装
+4. Shader Graph の基本
+5. Shader Graph でフルスクリーンシェーダーを作る方法
+
 ---
 
-## 2. Chapter 08 輪郭線の Render Graph 版への移行
+## 2. 新規 URP プロジェクトで Render Graph を組み立てる
 
-### 2.1 移行の対象と対象外
+### 2.1 まず作るもの（新規構築）
 
-| 項目 | 移行の要否 | 理由 |
+| 項目 | 新規作成/設定 | 目的 |
 | :--- | :--- | :--- |
-| `OutlinePass.cs` | 移行する | `Execute` を使うため、Render Graph では動かない |
-| `OutlineRendererFeature.cs` | 一部変更する | `Dispose` でパスの `RTHandle` を解放していたため、その処理を削除する |
-| `OutlineFullscreen08.shader` | 変更しない | `Blit.hlsl` の `_BlitTexture` を使うため、Render Graph でも同じ書き方で動く |
-| `EmptyRendererFeature.cs` | 削除する | 教材の骨組みとしての役割を終えたため。残す場合は `RecordRenderGraph` 版の空パスに書き換える |
-| `Stealth08.shader` / `StealthController.cs` | 変更しない | マテリアルと `MaterialPropertyBlock` だけで動作するため |
-| `Dither08.shader` | 変更しない | 同上 |
+| `OutlineRendererFeature.cs` | 新規作成 | Renderer に独自パスを差し込む入口を作る |
+| `OutlinePass.cs` | 新規作成 | `RecordRenderGraph` でリソース宣言と描画処理を登録する |
+| `RenderGraphBlitUtil.cs` | 新規作成 | フルスクリーンのコピー/合成パスを共通化する |
+| `OutlineFullscreen08.shader` | 新規作成または配置 | 画面全体へ輪郭効果を適用する |
+| `PC_Renderer.asset` | 設定 | Feature を登録し、実行順（Render Pass Event）を決める |
+| `PC_RPAsset.asset` | 設定 | Depth Texture などパス実行に必要な全体設定を有効化する |
 
-### 2.2 Execute と RecordRenderGraph の対応
+### 2.2 Render Graph の概要（仕組み・Pass・Command・エディタとの関係）
 
-Chapter 08 の `Execute` では、描画命令を実行時に `CommandBuffer` へ書いていました。Render Graph では、次のように役割が分かれます。
+Render Graph では、1 フレームの描画を「宣言」と「実行」に分けて扱います。`RecordRenderGraph` で Pass と Resource の依存関係を登録し、実行段階で `SetRenderFunc` の中身が GPU 命令として発行されます。
 
-| Chapter 08（Execute） | Chapter 09（Render Graph） | 役割 |
+| 要素 | 役割 | どこで触るか |
 | :--- | :--- | :--- |
-| `Execute` の中の `Blitter.BlitCameraTexture` | `AddRasterRenderPass` と `SetRenderFunc` | 処理の宣言と、実際の描画命令を分ける |
-| `RTHandle _tempTarget` と `Release` | `renderGraph.CreateTexture` | 一時テクスチャは Render Graph が寿命を管理する |
-| `ConfigureInput(Depth)` | `builder.UseTexture(depth)` | 読み取るリソースを、パスごとに宣言する |
-| `renderingData.cameraData.renderer.cameraColorTargetHandle` | `UniversalResourceData.activeColorTexture` | カメラのカラーを `TextureHandle` で取得する |
+| Pass | 1 回の処理単位（例：Outline08） | `AddRasterRenderPass` |
+| Resource | Pass 間で受け渡すテクスチャ | `TextureHandle` / `CreateTexture` |
+| Command | GPU へ発行する命令 | `SetRenderFunc` 内の `ctx.cmd` |
+
+**Unity エディタとの関係**
+
+- **Pipeline Asset（`PC_RPAsset.asset`）**：Depth Texture など、パス実行の前提設定を決めます。
+- **Renderer Data（`PC_Renderer.asset`）**：どの Feature/Pass をどの順序で実行するかを決めます。
+- **Renderer Feature Inspector**：シェーダー、色、閾値、Render Pass Event などを調整し、実行時に Pass へ渡します。
 
 **ポイント**は、`RecordRenderGraph` の中ではまだ GPU の描画が行われないことです。ここでは「どのリソースを読み、どのリソースに書くか」を宣言するだけです。実際の描画は、後で呼ばれる `SetRenderFunc` のラムダ式の中で行われます。
 
-### 2.3 OutlinePass（Render Graph 版）
+### 2.3 実践例 1：アウトラインパスの組み込み（OutlinePass）
 
-`Assets/ShaderProgramming/Chapter08/OutlinePass.cs` を次の内容に置き換えます。
+`Assets/ShaderProgramming/Chapter09/OutlinePass.cs` を新規作成します。
 
 ```csharp
 using UnityEngine;
@@ -130,9 +143,9 @@ public class OutlinePass : ScriptableRenderPass
 > **注意（API の版による差）**
 > 本節の API 名は、URP 17.x（Unity 6.x）で一般的に使われる書き方です。`TextureHandle` を `Blitter` に渡す部分、`_CameraDepthTexture` を参照させる登録方法（`UseTexture` と `UseGlobalTexture` のどちらか）は、URP のバージョンで書き方が変わることがあります。Package Manager の **Universal RP → Samples** に含まれる Render Graph の Fullscreen サンプルと照合してください。
 
-### 2.4 共通のコピーパス（RenderGraphBlitUtil.cs）
+### 2.4 フルスクリーンシェーダーを通す共通パス（RenderGraphBlitUtil.cs）
 
-2 つの Blit パスを 1 か所にまとめるため、`Assets/ShaderProgramming/Chapter08/RenderGraphBlitUtil.cs` を作成します。
+2 つの Blit パスを 1 か所にまとめるため、`Assets/ShaderProgramming/Chapter09/RenderGraphBlitUtil.cs` を作成します。
 
 ```csharp
 using UnityEngine;
@@ -234,12 +247,12 @@ flowchart LR
 
 開発者が直接呼ぶのではなく、Render Graph の Execute 段階で内部的に呼ばれます。Render Graph は依存関係を解決した順に各パスの `SetRenderFunc` を実行し、`RasterGraphContext` の `cmd`（`CommandBuffer`）へ描画命令を積みます。
 
-### 2.5 OutlineRendererFeature の変更点
+### 2.5 OutlineRendererFeature の実装ポイント
 
-`OutlineRendererFeature.cs` は、次の 2 点だけ変更します。
+`OutlineRendererFeature.cs` は新規作成し、次の 2 点を最初から入れておきます。
 
-1. `Create` の中の `_pass = new OutlinePass { ... }` は変更しません。
-2. `Dispose` の中の `_pass?.Dispose();` を削除します（Render Graph 版では一時テクスチャを手動で解放しないため）。
+1. `Create` で `OutlinePass` を生成し、`renderPassEvent` を設定する。
+2. `Dispose` では `CoreUtils.Destroy(_material);` のみを行う（Render Graph では一時テクスチャを手動解放しないため）。
 
 ```csharp
 protected override void Dispose(bool disposing)
@@ -271,7 +284,7 @@ flowchart LR
 5. Game ビューで輪郭線が出ていることを確認する
 6. `Window > Analysis > Render Graph Viewer` を開き、`Outline08` と `Outline08 Copy` が表示されていることを確認する
 
-### 2.7 移行チェックリスト
+### 2.7 構築チェックリスト
 
 | 確認項目 | 期待する状態 |
 | :--- | :--- |
@@ -379,22 +392,6 @@ UniversalCameraData cameraData = frameData.Get<UniversalCameraData>();
 - `UniversalResourceData.cameraDepthTexture` が使えるかどうかは、Pipeline Asset / Renderer の深度設定に依存します（Depth Texture が無効なら期待した入力が得られません）。
 - `activeColorTexture` がどの実体を指すかは、Render Pass Event（例：Before/After Post Processing）と、その時点までに実行済みのパスで決まります。
 - つまり、**エディタ上の設定（Pipeline Asset, Renderer Data, Renderer Feature の Event）** が、`frameData.Get<...>()` で取得できる内容とタイミングに直接影響します。
-
-### 3.6 Execute 方式と Render Graph 方式の比較
-
-| 項目 | Execute（Compatibility Mode） | Render Graph |
-| :--- | :--- | :--- |
-| 処理の書き方 | 実行時に `CommandBuffer` へ命令を書く | 宣言（Record）と実行（RenderFunc）を分ける |
-| 一時テクスチャ | `RTHandle` を手動で確保・解放する | `CreateTexture` で宣言し、寿命は自動管理 |
-| 依存関係 | 開発者が順序を管理する | 読み書きの宣言から自動で把握する |
-| 不要パス | 残る | 結果が使われなければ削除される |
-| 方式の状態 | 廃止予定 | 現在の標準 |
-
-**初学者向けの読み方**
-
-- 右列（Render Graph）は「設定して登録する書き方」です。実行順は URP + Render Graph が決めます。
-- 左列（Execute）は「その場で命令を積む書き方」です。順番管理の責任が開発者側に寄ります。
-- Chapter 09 では、**結果が同じでも書き方と責務分担が違う**ことを理解するのが目的です。
 
 ---
 
@@ -1113,15 +1110,15 @@ flowchart LR
 
 ## 10. 実習手順
 
-1. Chapter 08 の `OutlinePass.cs` を Render Graph 版に置き換え、`RenderGraphBlitUtil.cs` を追加する
-2. `OutlineRendererFeature.cs` の `Dispose` を修正し、`PC_Renderer.asset` で輪郭線が出ることを確認する
-3. Render Graph Viewer で、`Outline08` と `Outline08 Copy` の読み書きを確認し、スクリーンショットに描き写す
-4. `Lambert09` の Shader Graph を作成し、`_BaseColor` とライトの向きで明暗が変わることを確認する
-5. View Generated Shader で、`saturate(dot(...))` の行を探し、ノードとの対応を確認する
-6. `WipeFullscreen09.shader`、`WipeRendererFeature.cs`、`WipeController.cs` を作成し、`PC_Renderer.asset` に登録する
-7. Space キーでワイプを動かし、Iris と Horizontal の違いを観察する
-8. Render Graph Viewer で、`Wipe09` が `Outline08` の後に実行されていることを確認する
-9. 発展課題：`Wipe Color` に画像を使えるように、Texture2D のプロパティを追加し、覆った部分に画像を表示させる
+1. `PC_RPAsset.asset` と `PC_Renderer.asset` の関係を確認し、Depth Texture と Feature 登録先を準備する
+2. `OutlinePass.cs`、`RenderGraphBlitUtil.cs`、`OutlineRendererFeature.cs` を作成し、アウトラインを表示する
+3. Render Graph Viewer で、`Outline08` と `Outline08 Copy` の読み書きを確認する
+4. `WipeFullscreen09.shader`、`WipeRendererFeature.cs`、`WipeController.cs` を作成し、ワイプ演出を動かす
+5. Render Graph Viewer で、`Wipe09` が `Outline08` の後に実行されることを確認する
+6. `Lambert09` の Shader Graph を作成し、`_BaseColor` とライト向きで明暗が変わることを確認する
+7. View Generated Shader で `saturate(dot(...))` を探し、ノードと式の対応を確認する
+8. 発展：Fullscreen 用 Shader Graph + Full Screen Pass Renderer Feature で、同等のフルスクリーン効果を作る
+9. 発展：`Wipe Color` に Texture2D を追加し、覆った部分に画像を表示させる
 
 ---
 
