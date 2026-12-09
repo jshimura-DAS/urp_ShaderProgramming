@@ -382,6 +382,7 @@ Shader "ShaderProgramming/Chapter10/Grayscale10"
 			#pragma vertex Vert
 			#pragma fragment Frag
 
+			#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 			#include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
 
 			float _Intensity;
@@ -402,6 +403,7 @@ Shader "ShaderProgramming/Chapter10/Grayscale10"
 #### 要点
 
 - `Blit.hlsl` は、フルスクリーン三角形の頂点シェーダー `Vert` と `_BlitTexture` を提供する
+- `Blit.hlsl` は `TEXTURE2D_X` などのマクロを `Core.hlsl` に依存するため、必ず `Core.hlsl` を先に include する（順序を逆にすると `unrecognized identifier 'TEXTURE2D_X'` のシェーダーエラーになり、描画が行われず画面が黒くなる）
 - `lerp` により、Intensity が 0 のときは元の色、1 のときは完全なモノクロになる
 - `_Intensity` はマテリアルのプロパティではなく、Pass が毎フレーム `SetFloat` で渡す（7.3）
 
@@ -546,6 +548,7 @@ Shader "ShaderProgramming/Chapter10/Blur10"
 			HLSLPROGRAM
 			#pragma vertex Vert
 			#pragma fragment FragH
+			#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 			#include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
 
 			float _Radius;
@@ -564,6 +567,7 @@ Shader "ShaderProgramming/Chapter10/Blur10"
 			HLSLPROGRAM
 			#pragma vertex Vert
 			#pragma fragment FragV
+			#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 			#include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
 
 			float _Radius;
@@ -762,6 +766,7 @@ Shader "ShaderProgramming/Chapter10/Bloom10"
 		ZTest Always
 
 		HLSLINCLUDE
+		#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 		#include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
 
 		float _Threshold;
