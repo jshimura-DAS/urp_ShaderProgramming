@@ -36,7 +36,9 @@
 1. Hierarchy で `3D Object` ではなく `Create > Volume > Global Volume` を選ぶ
 2. 名前を `PostProcessVolume` に変更する
 3. Inspector の **Profile** で `New` を押し、`PostProcessProfile10` という名前で保存する
-4. **Is Global** にチェックが入っていることを確認する
+4. **Is Global** が選択されていることを確認する
+ <img width="502" height="162" alt="image" src="https://github.com/user-attachments/assets/d2612c34-eb10-4965-9af5-5172e2a054b6" />
+
 
 > 注意：既定の `Global Volume` は、テンプレートに含まれる `DefaultVolumeProfile` を参照している場合があります。その場合は必ず新しい Profile を作成し、既存の Profile は編集しないでください。
 
@@ -203,7 +205,9 @@ public class Grayscale10Volume : VolumeComponent, IPostProcessComponent
 1. Hierarchy で `PostProcessVolume` を選択する
 2. Inspector の **Profile** 欄に表示されているアセット（0.4 で `New` した Profile）を選択する
 3. その Profile の Inspector で **Add Override** を押し、`Chapter10 > Grayscale` を選ぶ
-4. `Intensity` の Override のチェックを入れ、値を 1 にする
+4. `Intensity` のチェックを入れ、値を 1 にする
+5. <img width="528" height="79" alt="image" src="https://github.com/user-attachments/assets/a602fe18-fa1c-401b-90ab-0ddd05764f43" />
+
 
 > 補足：`PostProcessProfile10` は推奨名です。名前が異なる場合でも、**PostProcessVolume に割り当てられている Profile**が正しい編集対象です（`SampleSceneProfile` など別 Profile を編集しない）。
 
