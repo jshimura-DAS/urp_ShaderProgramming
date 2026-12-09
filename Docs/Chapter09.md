@@ -181,12 +181,12 @@ public static class RenderGraphBlitUtil
 
 ```mermaid
 flowchart LR
-    I["Inspector\nPC_Renderer.asset\n(OutlineRendererFeature 設定)"] --> F["OutlineRendererFeature\nScriptableRendererFeature"]
-    F -->|Create()| M["Material\n(OutlineFullscreen08.shader から生成)"]
-    F -->|Create()| P["OutlinePass\nScriptableRenderPass"]
-    F -->|AddRenderPasses()| S["P.Setup(material, settings)"]
-    S --> R["RecordRenderGraph()\nsource/depth/temp を宣言"]
-    R --> X["SetRenderFunc()\nBlit 実行"]
+    I[Inspector] --> F[OutlineRendererFeature]
+    F --> M[Material]
+    F --> P[OutlinePass]
+    F --> S[Setup]
+    S --> R[RecordRenderGraph]
+    R --> X[SetRenderFunc]
 ```
 
 この図では、Inspector の設定値が `OutlineRendererFeature.Settings` に入り、`Setup` を経由して `OutlinePass` へ渡る参照関係を示しています。
