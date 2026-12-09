@@ -35,7 +35,7 @@
 | `OutlineRendererFeature.cs` | 新規作成 | Renderer に独自パスを差し込む入口を作る |
 | `OutlinePass.cs` | 新規作成 | `RecordRenderGraph` でリソース宣言と描画処理を登録する |
 | `RenderGraphBlitUtil.cs` | 新規作成 | フルスクリーンのコピー/合成パスを共通化する |
-| `OutlineFullscreen08.shader` | 新規作成または配置 | 画面全体へ輪郭効果を適用する |
+| `OutlineFullscreen09.shader` | 新規作成 | 画面全体へ輪郭効果を適用する |
 | `PC_Renderer.asset` | 設定 | Feature を登録し、実行順（Render Pass Event）を決める |
 | `PC_RPAsset.asset` | 設定 | Depth Texture などパス実行に必要な全体設定を有効化する |
 
@@ -59,7 +59,60 @@ Render Graph では、1 フレームの描画を「宣言」と「実行」に�
 
 ### 2.3 実践例 1：アウトラインパスの組み込み（OutlinePass）
 
-`Assets/ShaderProgramming/Chapter09/OutlinePass.cs` を新規作成します。
+まず、`OutlinePass` から参照される `OutlineRendererFeature.Settings` を定義するため、`Assets/ShaderProgramming/Chapter09/OutlineRendererFeature.cs` を新規作成します。
+
+```csharp
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+
+public class OutlineRendererFeature : ScriptableRendererFeature
+{
+    [System.Serializable]
+    public class Settings
+    {
+        public RenderPassEvent renderPassEvent = RenderPassEvent.BeforeRenderingPostProcessing;
+        public Shader shader;
+        public Color outlineColor = Color.black;
+        [Range(0f, 0.05f)] public float threshold = 0.003f;
+        [Range(1f, 20f)] public float sharpness = 8f;
+        [Range(0.0001f, 0.02f)] public float feather = 0.002f;
+        [Range(0f, 5f)] public float thickness = 1f;
+    }
+
+    public Settings settings = new Settings();
+
+    OutlinePass _pass;
+    Material _material;
+
+    public override void Create()
+    {
+        CoreUtils.Destroy(_material);
+        _material = settings.shader != null ? CoreUtils.CreateEngineMaterial(settings.shader) : null;
+
+        _pass = new OutlinePass
+        {
+            renderPassEvent = settings.renderPassEvent
+        };
+    }
+
+    public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
+    {
+        if (_material == null) return;
+        if (renderingData.cameraData.cameraType != CameraType.Game) return;
+
+        _pass.Setup(_material, settings);
+        renderer.EnqueuePass(_pass);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        CoreUtils.Destroy(_material);
+    }
+}
+```
+
+次に、`Assets/ShaderProgramming/Chapter09/OutlinePass.cs` を新規作成します。
 
 ```csharp
 using UnityEngine;
@@ -100,6 +153,7 @@ public class OutlinePass : ScriptableRenderPass
         _material.SetColor("_OutlineColor", _settings.outlineColor);
         _material.SetFloat("_Threshold", _settings.threshold);
         _material.SetFloat("_Sharpness", _settings.sharpness);
+        _material.SetFloat("_Feather", _settings.feather);
         _material.SetFloat("_Thickness", _settings.thickness);
 
         TextureHandle source = resourceData.activeColorTexture;
@@ -134,11 +188,81 @@ public class OutlinePass : ScriptableRenderPass
 }
 ```
 
+#### OutlineFullscreen09.shader を新規作成する
+
+`Assets/ShaderProgramming/Chapter09/OutlineFullscreen09.shader` を新規作成します。
+
+```shaderlab
+Shader "ShaderProgramming/Chapter9/OutlineFullscreen09"
+{
+    Properties
+    {
+        _OutlineColor ("Outline Color", Color) = (0,0,0,1)
+        _Threshold ("Threshold", Range(0,0.05)) = 0.003
+        _Sharpness ("Sharpness", Range(1,20)) = 8
+        _Feather ("Feather", Range(0.0001,0.02)) = 0.002
+        _Thickness ("Thickness", Range(0,5)) = 1
+    }
+
+    SubShader
+    {
+        Tags { "RenderPipeline"="UniversalPipeline" }
+
+        Cull Off
+        ZWrite Off
+        ZTest Always
+
+        Pass
+        {
+            Name "OutlineFullscreen"
+
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
+
+            half4 _OutlineColor;
+            float _Threshold;
+            float _Sharpness;
+            float _Feather;
+            float _Thickness;
+
+            TEXTURE2D_X_FLOAT(_CameraDepthTexture);
+            SAMPLER(sampler_CameraDepthTexture);
+
+            half4 Frag(Varyings input) : SV_Target
+            {
+                float2 uv = input.texcoord;
+                float2 texel = (_Thickness / _ScreenParams.xy);
+
+                float dC = LinearEyeDepth(SAMPLE_TEXTURE2D_X(_CameraDepthTexture, sampler_CameraDepthTexture, uv).r, _ZBufferParams);
+                float dL = LinearEyeDepth(SAMPLE_TEXTURE2D_X(_CameraDepthTexture, sampler_CameraDepthTexture, uv + float2(-texel.x, 0)).r, _ZBufferParams);
+                float dR = LinearEyeDepth(SAMPLE_TEXTURE2D_X(_CameraDepthTexture, sampler_CameraDepthTexture, uv + float2( texel.x, 0)).r, _ZBufferParams);
+                float dU = LinearEyeDepth(SAMPLE_TEXTURE2D_X(_CameraDepthTexture, sampler_CameraDepthTexture, uv + float2(0,  texel.y)).r, _ZBufferParams);
+                float dD = LinearEyeDepth(SAMPLE_TEXTURE2D_X(_CameraDepthTexture, sampler_CameraDepthTexture, uv + float2(0, -texel.y)).r, _ZBufferParams);
+
+                float edge = max(max(abs(dC - dL), abs(dC - dR)), max(abs(dC - dU), abs(dC - dD)));
+                edge *= _Sharpness;
+                edge = smoothstep(_Threshold, _Threshold + _Feather, edge);
+
+                half3 scene = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv).rgb;
+                half3 col = lerp(scene, _OutlineColor.rgb, edge);
+                return half4(col, 1.0h);
+            }
+            ENDHLSL
+        }
+    }
+}
+```
+
 **コードの要点**
 
 - `desc.name` で、Render Graph Viewer に表示される名前を決めます。
 - `builder.UseTexture` で読み取るリソースを宣言すると、Render Graph は依存関係を把握できます。宣言がないパスは、依存関係が正しく扱われません。
 - `SetRenderFunc` の中では、`_settings` のようなフィールドを参照しないでください。実行時に値が変わっている可能性があるため、必要な値はレコード時にマテリアルへ反映しておきます。
+- 輪郭が全体に薄く乗る場合は、深度差の扱いを `LinearEyeDepth` + `max` + `smoothstep` にし、`Threshold` を小さく（例：0.003 前後）、`Feather` で境界幅を調整します。
 
 > **注意（API の版による差）**
 > 本節の API 名は、URP 17.x（Unity 6.x）で一般的に使われる書き方です。`TextureHandle` を `Blitter` に渡す部分、`_CameraDepthTexture` を参照させる登録方法（`UseTexture` と `UseGlobalTexture` のどちらか）は、URP のバージョンで書き方が変わることがあります。Package Manager の **Universal RP → Samples** に含まれる Render Graph の Fullscreen サンプルと照合してください。
@@ -279,7 +403,7 @@ flowchart LR
 
 1. `Assets/Settings/PC_Renderer.asset` を選択する
 2. **Add Renderer Feature** から **OutlineRendererFeature** を追加する
-3. **Shader** に `OutlineFullscreen08` を割り当てる
+3. **Shader** に `OutlineFullscreen09` を割り当てる
 4. **Render Pass Event** を `Before Rendering Post Processing` にする
 5. Game ビューで輪郭線が出ていることを確認する
 6. `Window > Analysis > Render Graph Viewer` を開き、`Outline08` と `Outline08 Copy` が表示されていることを確認する
