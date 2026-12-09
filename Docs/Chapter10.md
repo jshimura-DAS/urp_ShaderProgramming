@@ -24,9 +24,12 @@
 
 ブルームは明るい部分を強く扱うため、HDR の中間バッファが必要です。
 
-1. `Assets/Settings/` の Pipeline Asset（`UniversalRenderPipelineAsset`）を選択する
-2. **Quality > HDR** にチェックが入っていることを確認する
-3. Renderer Data（`PC_Renderer` などの `UniversalRendererData`）を開き、**Post-processing** が有効であることを確認する
+1. `Edit > Project Settings > Graphics` を開き、**Default Render Pipeline** に設定されている `UniversalRenderPipelineAsset` を確認する
+2. そのアセット右端の丸ボタン（オブジェクトピッカー）または Project 上で該当アセットを選択する
+3. Inspector の Rendering 項目で **HDR** にチェックが入っていることを確認する
+4. 同じ Pipeline Asset の **Renderer List** から使用中の `UniversalRendererData` を開き、**Post-processing** が有効であることを確認する
+
+> 補足：新規 Universal 3D テンプレートでは、`Assets/Settings/` フォルダーや `PC_RPAsset` / `PC_Renderer` という名前が存在しない場合があります。**名前ではなく、Graphics で現在割り当てられているアセット**を基準に選択してください。
 
 ### 0.4 Global Volume の作成
 
@@ -197,9 +200,12 @@ public class Grayscale10Volume : VolumeComponent, IPostProcessComponent
 
 ### 5.3 Profile への追加
 
-1. `PostProcessProfile10` を選択する
-2. Inspector の **Add Override** を押し、`Chapter10 > Grayscale` を選ぶ
-3. `Intensity` の Override のチェックを入れ、値を 1 にする
+1. Hierarchy で `PostProcessVolume` を選択する
+2. Inspector の **Profile** 欄に表示されているアセット（0.4 で `New` した Profile）を選択する
+3. その Profile の Inspector で **Add Override** を押し、`Chapter10 > Grayscale` を選ぶ
+4. `Intensity` の Override のチェックを入れ、値を 1 にする
+
+> 補足：`PostProcessProfile10` は推奨名です。名前が異なる場合でも、**PostProcessVolume に割り当てられている Profile**が正しい編集対象です（`SampleSceneProfile` など別 Profile を編集しない）。
 
 Override のチェックは、Profile 内の値を有効にするスイッチです。チェックを外すと、他の Volume の値が使われます。
 
