@@ -403,10 +403,12 @@ flowchart LR
 
 1. `Assets/Settings/PC_Renderer.asset` を選択する
 2. **Add Renderer Feature** から **OutlineRendererFeature** を追加する
-3. **Shader** に `OutlineFullscreen09` を割り当てる
-4. **Render Pass Event** を `Before Rendering Post Processing` にする
-5. Game ビューで輪郭線が出ていることを確認する
-6. `Window > Analysis > Render Graph Viewer` を開き、`Outline08` と `Outline08 Copy` が表示されていることを確認する
+   <img width="698" height="1469" alt="image" src="https://github.com/user-attachments/assets/a5f05b13-3d04-4d61-8492-43ff0723ce64" />
+
+4. **Shader** に `OutlineFullscreen09` を割り当てる
+5. **Render Pass Event** を `Before Rendering Post Processing` にする
+6. Game ビューで輪郭線が出ていることを確認する
+7. `Window > Analysis > Render Graph Viewer` を開き、`Outline08` と `Outline08 Copy` が表示されていることを確認する
 
 ### 2.7 構築チェックリスト
 
