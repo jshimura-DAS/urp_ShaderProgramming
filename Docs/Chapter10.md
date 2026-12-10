@@ -30,6 +30,8 @@
    <img width="296" height="341" alt="image" src="https://github.com/user-attachments/assets/dd01ee66-401e-442c-98f2-1dd2c0b06787" />
 
 5. 同じ Pipeline Asset の **Renderer List** から使用中の `UniversalRendererData` を開き、**Post-processing** が有効であることを確認する
+<img width="303" height="352" alt="image" src="https://github.com/user-attachments/assets/a551d80c-02fc-416d-a961-b00625763f85" />
+
 
 > 補足：新規 Universal 3D テンプレートでは、`Assets/Settings/` フォルダーや `PC_RPAsset` / `PC_Renderer` という名前が存在しない場合があります。**名前ではなく、Graphics で現在割り当てられているアセット**を基準に選択してください。
 
