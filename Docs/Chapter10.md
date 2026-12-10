@@ -27,7 +27,9 @@
 1. `Edit > Project Settings > Graphics` を開き、**Default Render Pipeline** に設定されている `UniversalRenderPipelineAsset` を確認する
 2. そのアセット右端の丸ボタン（オブジェクトピッカー）または Project 上で該当アセットを選択する
 3. Inspector の Quality 項目で **HDR** にチェックが入っていることを確認する
-4. 同じ Pipeline Asset の **Renderer List** から使用中の `UniversalRendererData` を開き、**Post-processing** が有効であることを確認する
+   <img width="296" height="341" alt="image" src="https://github.com/user-attachments/assets/dd01ee66-401e-442c-98f2-1dd2c0b06787" />
+
+5. 同じ Pipeline Asset の **Renderer List** から使用中の `UniversalRendererData` を開き、**Post-processing** が有効であることを確認する
 
 > 補足：新規 Universal 3D テンプレートでは、`Assets/Settings/` フォルダーや `PC_RPAsset` / `PC_Renderer` という名前が存在しない場合があります。**名前ではなく、Graphics で現在割り当てられているアセット**を基準に選択してください。
 
