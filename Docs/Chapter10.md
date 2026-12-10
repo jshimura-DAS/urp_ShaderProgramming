@@ -243,7 +243,7 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.Universal;
 
-public class PostProcessRendererFeature10
+public class PostProcessRendererFeature10 : ScriptableRendererFeature
 {
     [System.Serializable]
     public class Settings
